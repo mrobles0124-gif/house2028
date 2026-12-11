@@ -86,83 +86,63 @@ function openProfile(person, office, votes = null, demo = false) {
 }
 async function loadProfileVotes(profile, content, requestId) {
   const bioguideId = profile.person.bioguideId;
-
   if (!bioguideId) {
-    content.textContent =
-      'No BioGuide ID is available for this representative.';
+    content.textContent = 'No BioGuide ID is available for this representative.';
     return;
   }
-
-  content.replaceChildren(
-    element('h3', '', 'Voting History'),
-    element('p', 'micro', 'Loading official House voting records…')
-  );
-
+  const year = profile.voteYear || new Date().getFullYear();
+  const key = `${bioguideId}:${year}`;
+  const current = () => activeProfile === profile &&
+    requestId === profileRequestId && $('profileDialog').open &&
+    $('tabVotes').getAttribute('aria-selected') === 'true';
+  const label = element('label', 'meta', 'Voting year: ');
+  const select = element('select', 'vote-year');
+  for (let y = new Date().getFullYear(); y >= 2025; y--) {
+    const option = element('option', '', String(y));
+    option.value = String(y);
+    select.append(option);
+  }
+  select.value = String(year);
+  label.append(select);
+  select.addEventListener('change', () => {
+    profile.voteYear = Number(select.value);
+    selectProfileTab('votes');
+  });
+  const results = element('div', 'vote-results');
+  results.append(element('p', 'micro', 'Loading official House voting records…'));
+  content.replaceChildren(label, results);
   try {
-    // Reuse a completed or in-progress request.
-    let voteRequest = houseVoteCache.get(bioguideId);
-
-    if (!voteRequest) {
-      voteRequest = requestAPI(
-        `/.netlify/functions/house-votes?bioguideId=${encodeURIComponent(bioguideId)}`
-      );
-
-      houseVoteCache.set(bioguideId, voteRequest);
+    let pending = houseVoteCache.get(key);
+    if (!pending) {
+      pending = requestAPI(`/.netlify/functions/house-votes?${new URLSearchParams({bioguideId, year})}`)
+        .then(data => {
+          validateVotePage(data, bioguideId, year);
+          return data;
+        });
+      houseVoteCache.set(key, pending);
     }
-
-    const voteData = await voteRequest;
-
-    // Do not update a closed profile or a different tab.
-    if (
-      activeProfile !== profile ||
-      requestId !== profileRequestId ||
-      !$('profileDialog').open ||
-      $('tabVotes').getAttribute('aria-selected') !== 'true'
-    ) {
-      return;
-    }
-
-    content.replaceChildren();
-
-    renderHouseVotes(voteData, content, bioguideId);
-
+    const data = await pending;
+    if (data.partial && houseVoteCache.get(key) === pending) houseVoteCache.delete(key);
+    if (!current()) return;
+    renderHouseVotes(data, results, bioguideId, year, current);
   } catch (error) {
-    // Failed requests should be retryable.
-    houseVoteCache.delete(bioguideId);
-
-    if (
-      activeProfile !== profile ||
-      requestId !== profileRequestId ||
-      !$('profileDialog').open ||
-      $('tabVotes').getAttribute('aria-selected') !== 'true'
-    ) {
-      return;
-    }
-
-    content.replaceChildren(
-      element('h3', '', 'Voting History'),
-      element(
-        'p',
-        'micro',
-        `Unable to load voting records: ${error.message}`
-      )
-    );
-
-    const retryButton = element(
-      'button',
-      'view-profile',
-      'Try loading voting records again'
-    );
-
-    retryButton.type = 'button';
-
-    retryButton.addEventListener('click', () => {
-      selectProfileTab('votes');
-    });
-
-    content.append(retryButton);
+    houseVoteCache.delete(key);
+    if (!current()) return;
+    const retry = element('button', 'view-profile', 'Retry voting records');
+    retry.type = 'button';
+    retry.addEventListener('click', () => selectProfileTab('votes'));
+    results.replaceChildren(element('p', 'micro', `Unable to load voting records: ${error.message}`), retry);
   }
 }
+
+function validateVotePage(data, bioguideId, year) {
+  if (data.success !== true || data.bioguideId !== bioguideId ||
+      Number(data.year) !== year || !Array.isArray(data.votes) ||
+      !data.pagination) {
+    throw new Error('Invalid voting history response.');
+  }
+}
+
 function selectProfileTab(tab) {
   if (!activeProfile) return;
 
@@ -443,211 +423,97 @@ function describeCandidateStatus(code) {
     || 'Status not specified';
 }
 
-function renderHouseVotes(data, root, bioguideId = null) {
+function renderHouseVotes(data, root, bioguideId, year, current) {
   root.replaceChildren();
-
-  root.append(
-    element('h3', '', 'House Voting History')
-  );
-
-  const description = element(
-    'p',
-    'micro',
-    '119th Congress · 2026 session. Records are shown ' +
-    'newest-first among those loaded. Additional records ' +
-    'may appear out of sequence as more pages are retrieved.'
-  );
-  root.append(description);
-
   const grid = element('div', 'candidate-grid');
-  root.append(grid);
-
-  const allVotes = [];
-  const seen = new Set();
-
-  function addVotes(newVotes) {
-    for (const vote of newVotes) {
-      const key = [
-        vote.congress,
-        vote.session,
-        vote.rollCallNumber
-      ].join('-');
-
-      if (seen.has(key)) continue;
-
-      seen.add(key);
-      allVotes.push(vote);
-    }
-
-    allVotes.sort((a, b) =>
-      new Date(b.date || 0) - new Date(a.date || 0)
-    );
-
-    grid.replaceChildren();
-
-    for (const vote of allVotes) {
-      const card = element('article', 'profile');
-
-      card.append(
-        element(
-          'div',
-          'eyebrow',
-          `HOUSE ROLL CALL ${vote.rollCallNumber}`
-        ),
-        element(
-          'h3',
-          '',
-          `Recorded vote: ${vote.position || 'Not specified'}`
-        )
-      );
-
-      if (vote.date) {
-        const date = new Date(vote.date);
-
-        if (!Number.isNaN(date.getTime())) {
-          card.append(
-            element(
-              'p',
-              'micro',
-              `Date: ${date.toLocaleDateString()}`
-            )
-          );
-        }
-      }
-
-      card.append(
-        element(
-          'p',
-          'meta',
-          `Motion: ${vote.question || 'Not specified'}`
-        ),
-        element(
-          'p',
-          'micro',
-          `Overall result: ${vote.result || 'Not specified'}`
-        )
-      );
-
-      if (vote.legislationType && vote.legislationNumber) {
-        card.append(
-          element(
-            'p',
-            'micro',
-            `Legislation: ${vote.legislationType} ${vote.legislationNumber}`
-          )
-        );
-      }
-
-      addOfficialLink(
-        card,
-        vote.sourceUrl,
-        'View official roll-call record ↗'
-      );
-
-      grid.append(card);
-    }
-
-    count.textContent =
-      `${allVotes.length} unique voting record(s) loaded. ` +
-      'This is not a complete voting history or voting score.';
-  }
-
   const count = element('p', 'micro');
-  const errorMessage = element('p', 'micro');
+  const status = element('p', 'micro');
+  status.setAttribute('role', 'status');
+  const button = element('button', 'view-profile', 'Load more votes ↓');
+  button.type = 'button';
+  const records = new Map();
+  let cursor = null;
+  let retry = false;
+  let hasMore = true;
+  let busy = false;
+  const completedCursors = new Set();
 
-  root.append(count);
-
-  root.append(
-    element(
-      'p',
-      'micro',
-      'A procedural motion is not necessarily a final-passage vote.'
-    )
-  );
-
-  const loadMoreButton = element(
-    'button',
-    'view-profile',
-    'Load more votes ↓'
-  );
-
-  loadMoreButton.type = 'button';
-
-  let nextOffset = data.pagination?.nextOffset ?? null;
-  let hasMore = Boolean(data.pagination?.hasMore);
-
-  // Track offsets to avoid accidentally requesting a page twice.
-  const loadedOffsets = new Set([
-    data.pagination?.offset ?? 0
-  ]);
+  root.append(element('h3', '', `House Voting History — ${year}`),
+    element('p', 'micro', 'Official roll-call records, newest first. A procedural motion is not necessarily a final-passage vote.'),
+    grid, count, button, status);
 
   function updateButton() {
-    loadMoreButton.hidden = !hasMore || !bioguideId;
+    button.hidden = !hasMore;
+    button.style.display = hasMore ? '' : 'none';
+    button.disabled = busy;
+    button.textContent = busy ? 'Loading votes…' : retry ? 'Retry this page' : 'Load more votes ↓';
   }
 
-  loadMoreButton.addEventListener('click', async () => {
-    if (!hasMore || nextOffset === null) return;
-    if (loadedOffsets.has(nextOffset)) return;
-
-    const requestedOffset = nextOffset;
-
-    loadMoreButton.disabled = true;
-    loadMoreButton.textContent = 'Loading more votes…';
-    errorMessage.textContent = '';
-
-    try {
-      const endpoint =
-        '/.netlify/functions/house-votes' +
-        `?bioguideId=${encodeURIComponent(bioguideId)}` +
-        `&offset=${requestedOffset}`;
-
-      const nextPage = await requestAPI(endpoint);
-
-      loadedOffsets.add(requestedOffset);
-
-      addVotes(
-        Array.isArray(nextPage.votes)
-          ? nextPage.votes
-          : []
+  function acceptPage(page, requestedCursor) {
+    validateVotePage(page, bioguideId, year);
+    for (const vote of page.votes) {
+      records.set(`${year}:${vote.rollCallNumber}`, vote);
+    }
+    const sorted = [...records.values()].sort((a,b) => b.rollCallNumber - a.rollCallNumber);
+    grid.replaceChildren();
+    for (const vote of sorted) {
+      const card = element('article', 'profile');
+      card.append(
+        element('div', 'eyebrow', `HOUSE ROLL CALL ${vote.rollCallNumber}`),
+        element('h3', '', vote.title || vote.question || 'Untitled roll call'),
+        element('p', 'meta', `Recorded vote: ${vote.position || 'Not specified'}`),
+        element('p', 'micro', `Date: ${vote.officialDate || vote.date || 'Not specified'}`),
+        element('p', 'meta', `Motion: ${vote.question || 'Not specified'}`),
+        element('p', 'micro', `House result: ${vote.result || 'Not specified'}`)
       );
-
-      nextOffset = nextPage.pagination?.nextOffset ?? null;
-      hasMore = Boolean(nextPage.pagination?.hasMore);
-
-      if (nextOffset !== null &&
-          nextOffset <= requestedOffset) {
+      if (vote.legislation) card.append(element('p', 'micro', `Legislation: ${vote.legislation}`));
+      addOfficialLink(card, vote.sourceUrl, 'View official roll-call record ↗');
+      grid.append(card);
+    }
+    count.textContent = `${records.size} unique voting record(s) loaded. This is not a voting score or a verified complete voting history.`;
+    retry = page.partial === true || page.pagination.retryRequired === true;
+    if (retry) {
+      cursor = requestedCursor;
+      hasMore = true;
+      status.textContent = `${page.failedChecks || 0} roll-call checks failed. Retry this page before continuing.`;
+    } else {
+      completedCursors.add(requestedCursor);
+      cursor = page.pagination.nextBeforeRollCall ?? null;
+      hasMore = Boolean(page.pagination.hasMore);
+      status.textContent = page.unmatchedRollCalls?.length ? `${page.unmatchedRollCalls.length} roll calls on this page had no matching member record. This does not establish nonparticipation.` : '';
+      if (hasMore && (!Number.isSafeInteger(cursor) || cursor < 1 || completedCursors.has(cursor) || (requestedCursor !== null && cursor >= requestedCursor))) {
         hasMore = false;
+        status.textContent = 'Pagination stopped because the server returned an invalid or repeated cursor. Reopen the profile to restart.';
+      } else if (!hasMore) {
+        status.textContent += (status.textContent ? ' ' : '') + 'End of available index pages. Coverage may be incomplete.';
       }
+    }
+    updateButton();
+  }
 
-      if (nextPage.failedChecks > 0) {
-        errorMessage.textContent =
-          `${nextPage.failedChecks} roll-call checks failed ` +
-          'on this page. Some records may be missing.';
-      }
-
+  button.addEventListener('click', async () => {
+    if (busy || !hasMore || !current()) return;
+    const requestedCursor = cursor;
+    busy = true;
+    updateButton();
+    status.textContent = 'Loading official records…';
+    try {
+      const params = new URLSearchParams({bioguideId, year});
+      if (requestedCursor !== null) params.set('beforeRollCall', String(requestedCursor));
+      const page = await requestAPI(`/.netlify/functions/house-votes?${params}`);
+      if (!current()) return;
+      acceptPage(page, requestedCursor);
+      if (requestedCursor === null && !retry) houseVoteCache.set(`${bioguideId}:${year}`, Promise.resolve(page));
     } catch (error) {
-      errorMessage.textContent =
-        `Unable to load more votes: ${error.message}`;
+      if (!current()) return;
+      retry = true;
+      status.textContent = `Unable to load voting records: ${error.message}. Please retry.`;
     } finally {
-      loadMoreButton.disabled = false;
-      loadMoreButton.textContent = 'Load more votes ↓';
-      updateButton();
+      busy = false;
+      if (current()) updateButton();
     }
   });
-
-  root.append(loadMoreButton, errorMessage);
-
-  addVotes(
-    Array.isArray(data.votes) ? data.votes : []
-  );
-
-  if (data.failedChecks > 0) {
-    errorMessage.textContent =
-      `${data.failedChecks} roll-call checks failed ` +
-      'on the initial page.';
-  }
-
-  updateButton();
+  acceptPage(data, null);
 }
 
 function renderSenators(data, root) {
