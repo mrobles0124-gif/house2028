@@ -61,7 +61,7 @@ function addOfficialLink(card, url, label) {
 let activeProfile = null;
 
 // Store successful voting requests for this browser session.
-const houseVoteCache = new Map();
+const voteCache = new Map();
 
 // Track which profile and tab should receive results.
 let profileRequestId = 0;
@@ -91,7 +91,9 @@ async function loadProfileVotes(profile, content, requestId) {
     return;
   }
   const year = profile.voteYear || new Date().getFullYear();
-  const key = `${bioguideId}:${year}`;
+  const chamber = profile.office;
+  const endpoint = chamber === 'senate' ? 'senate-votes-history' : 'house-votes-history';
+  const key = `${chamber}:${bioguideId}:${year}`;
   const current = () => activeProfile === profile &&
     requestId === profileRequestId && $('profileDialog').open &&
     $('tabVotes').getAttribute('aria-selected') === 'true';
@@ -109,24 +111,26 @@ async function loadProfileVotes(profile, content, requestId) {
     selectProfileTab('votes');
   });
   const results = element('div', 'vote-results');
-  results.append(element('p', 'micro', 'Loading official House voting records…'));
+  results.append(element('p', 'micro', `Loading official ${chamber === 'senate' ? 'Senate' : 'House'} voting records…`));
   content.replaceChildren(label, results);
   try {
-    let pending = houseVoteCache.get(key);
+    let pending = voteCache.get(key);
     if (!pending) {
-      pending = requestAPI(`/.netlify/functions/house-votes-history?${new URLSearchParams({bioguideId, year})}`)
+      pending = requestAPI(`/.netlify/functions/${endpoint}?${new URLSearchParams({bioguideId, year})}`)
         .then(data => {
           validateVotePage(data, bioguideId, year);
           return data;
+        }).catch(error => {
+          if (voteCache.get(key) === pending) voteCache.delete(key);
+          throw error;
         });
-      houseVoteCache.set(key, pending);
+      voteCache.set(key, pending);
     }
     const data = await pending;
-    if (data.partial && houseVoteCache.get(key) === pending) houseVoteCache.delete(key);
+    if ((data.partial || data.pagination.retryRequired) && voteCache.get(key) === pending) voteCache.delete(key);
     if (!current()) return;
-    renderHouseVotes(data, results, bioguideId, year, current);
+    renderVotingHistory(data, results, bioguideId, year, current, chamber, endpoint);
   } catch (error) {
-    houseVoteCache.delete(key);
     if (!current()) return;
     const retry = element('button', 'view-profile', 'Retry voting records');
     retry.type = 'button';
@@ -177,21 +181,10 @@ if (tab === 'votes') {
       'No real voting records are associated with this person.'
     ));
 
-  } else if (profile.office === 'house') {
-    // Fetch House votes only when the profile is opened.
+  } else if (profile.office === 'house' || profile.office === 'senate') {
     loadProfileVotes(profile, content, requestId);
-
-  } else if (profile.office === 'senate') {
-    content.append(
-      element('h3', '', 'Senate Voting History'),
-      element(
-        'p',
-        'micro',
-        'Senate voting records are not connected yet. ' +
-        'This does not indicate an absence of recorded votes.'
-      )
-    );
   }
+
 }
 
   if (tab === 'funding') {
@@ -423,7 +416,8 @@ function describeCandidateStatus(code) {
     || 'Status not specified';
 }
 
-function renderHouseVotes(data, root, bioguideId, year, current) {
+function renderVotingHistory(data, root, bioguideId, year, current, chamber, endpoint) {
+  const chamberName = chamber === 'senate' ? 'Senate' : 'House';
   root.replaceChildren();
   const grid = element('div', 'candidate-grid');
   const count = element('p', 'micro');
@@ -438,7 +432,7 @@ function renderHouseVotes(data, root, bioguideId, year, current) {
   let busy = false;
   const completedCursors = new Set();
 
-  root.append(element('h3', '', `House Voting History — ${year}`),
+  root.append(element('h3', '', `${chamberName} Voting History — ${year}`),
     element('p', 'micro', 'Official roll-call records, newest first. A procedural motion is not necessarily a final-passage vote.'),
     grid, count, button, status);
 
@@ -459,14 +453,15 @@ function renderHouseVotes(data, root, bioguideId, year, current) {
     for (const vote of sorted) {
       const card = element('article', 'profile');
       card.append(
-        element('div', 'eyebrow', `HOUSE ROLL CALL ${vote.rollCallNumber}`),
-        element('h3', '', vote.title || vote.question || 'Untitled roll call'),
+        element('div', 'eyebrow', `${chamberName.toUpperCase()} ROLL CALL ${vote.rollCallNumber}`),
+        element('h3', '', (chamber === 'senate' ? vote.voteTitle || vote.question : vote.title || vote.question) || 'Untitled roll call'),
         element('p', 'meta', `Recorded vote: ${vote.position || 'Not specified'}`),
         element('p', 'micro', `Date: ${vote.officialDate || vote.date || 'Not specified'}`),
         element('p', 'meta', `Motion: ${vote.question || 'Not specified'}`),
-        element('p', 'micro', `House result: ${vote.result || 'Not specified'}`)
+        element('p', 'micro', `${chamberName} result: ${vote.result || 'Not specified'}`)
       );
-      if (vote.legislation) card.append(element('p', 'micro', `Legislation: ${vote.legislation}`));
+      if (chamber === 'senate' && vote.title && !/en bloc/i.test(vote.voteTitle || '') && vote.title !== vote.voteTitle) card.append(element('p', 'micro', vote.title));
+      if (vote.legislation && !(chamber === 'senate' && /en bloc/i.test(vote.voteTitle || ''))) card.append(element('p', 'micro', `Legislation: ${vote.legislation}`));
       addOfficialLink(card, vote.sourceUrl, 'View official roll-call record ↗');
       grid.append(card);
     }
@@ -500,10 +495,10 @@ function renderHouseVotes(data, root, bioguideId, year, current) {
     try {
       const params = new URLSearchParams({bioguideId, year});
       if (requestedCursor !== null) params.set('beforeRollCall', String(requestedCursor));
-      const page = await requestAPI(`/.netlify/functions/house-votes-history?${params}`);
+      const page = await requestAPI(`/.netlify/functions/${endpoint}?${params}`);
       if (!current()) return;
       acceptPage(page, requestedCursor);
-      if (requestedCursor === null && !retry) houseVoteCache.set(`${bioguideId}:${year}`, Promise.resolve(page));
+      if (requestedCursor === null && !retry) voteCache.set(`${chamber}:${bioguideId}:${year}`, Promise.resolve(page));
     } catch (error) {
       if (!current()) return;
       retry = true;
