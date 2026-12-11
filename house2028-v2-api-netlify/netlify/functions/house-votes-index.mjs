@@ -73,7 +73,7 @@ export default async (request) => {
 
       if (!response.ok) {
         throw new Error(
-          `House Clerk returned HTTP ${response.status}.`
+          `House Clerk returned HTTP ${response.status} for ${pageUrl}.`
         );
       }
 
