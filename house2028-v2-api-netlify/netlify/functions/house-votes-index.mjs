@@ -26,10 +26,17 @@ export default async (request) => {
   );
 
   const offset = Number(
-    url.searchParams.get('offset') || 0
-  );
+  url.searchParams.get('offset') || 0
+);
 
-  const pageSize = 8;
+const cursorProvided =
+  url.searchParams.has('beforeRollCall');
+
+const beforeRollCall = cursorProvided
+  ? Number(url.searchParams.get('beforeRollCall'))
+  : null;
+
+const pageSize = 8;
 
   if (
     !Number.isInteger(year) ||
@@ -51,7 +58,28 @@ export default async (request) => {
       error: 'Invalid voting-history offset.'
     }, 400);
   }
+// Validate cursor-based pagination.
+if (
+  cursorProvided &&
+  (
+    !Number.isSafeInteger(beforeRollCall) ||
+    beforeRollCall < 1
+  )
+) {
+  return json({
+    error: 'Invalid beforeRollCall cursor.'
+  }, 400);
+}
 
+// Prevent ambiguous pagination requests.
+if (
+  cursorProvided &&
+  url.searchParams.has('offset')
+) {
+  return json({
+    error: 'Use either offset or beforeRollCall, not both.'
+  }, 400);
+}
   const sourceUrl =
     `https://clerk.house.gov/evslegacy/${year}/index.asp`;
 
@@ -273,13 +301,30 @@ if (
       }
     }
 
-    const selectedRollCalls = sortedRollCalls.slice(
-      offset,
-      offset + pageSize
-    );
+    // Select records using cursor or offset pagination.
+const eligibleRollCalls = cursorProvided
+  ? sortedRollCalls.filter(
+      number => number < beforeRollCall
+    )
+  : sortedRollCalls;
 
-    const hasMore =
-      offset + pageSize < sortedRollCalls.length;
+const startIndex = cursorProvided
+  ? 0
+  : offset;
+
+const selectedRollCalls = eligibleRollCalls.slice(
+  startIndex,
+  startIndex + pageSize
+);
+
+const hasMore =
+  startIndex + pageSize < eligibleRollCalls.length;
+
+// Advance using the oldest examined roll call.
+const nextBeforeRollCall =
+  hasMore && selectedRollCalls.length > 0
+    ? selectedRollCalls[selectedRollCalls.length - 1]
+    : null;
 
     return json({
       success: true,
@@ -310,13 +355,26 @@ if (
       count: selectedRollCalls.length,
 
       pagination: {
-        offset,
-        pageSize,
-        nextOffset: hasMore
-          ? offset + pageSize
-          : null,
-        hasMore
-      },
+  mode: cursorProvided
+    ? 'cursor'
+    : 'offset',
+
+  offset: cursorProvided
+    ? null
+    : offset,
+
+  beforeRollCall,
+
+  pageSize,
+
+  nextOffset: !cursorProvided && hasMore
+    ? offset + pageSize
+    : null,
+
+  nextBeforeRollCall,
+
+  hasMore
+},
 
       source: 'Clerk of the U.S. House of Representatives',
 
