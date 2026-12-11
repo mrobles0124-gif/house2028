@@ -32,7 +32,12 @@ export default async (request) => {
   const offset = Number(
     url.searchParams.get('offset') || 0
   );
+const cursorProvided =
+  url.searchParams.has('beforeRollCall');
 
+const beforeRollCall = cursorProvided
+  ? Number(url.searchParams.get('beforeRollCall'))
+  : null;
   const pageSize = 8;
   const maxConcurrentChecks = 4;
 
@@ -65,7 +70,28 @@ export default async (request) => {
       error: 'Invalid voting-history offset.'
     }, 400);
   }
+// Validate cursor-based pagination.
+if (
+  cursorProvided &&
+  (
+    !Number.isSafeInteger(beforeRollCall) ||
+    beforeRollCall < 1
+  )
+) {
+  return json({
+    error: 'Invalid beforeRollCall cursor.'
+  }, 400);
+}
 
+// Prevent conflicting pagination parameters.
+if (
+  cursorProvided &&
+  url.searchParams.has('offset')
+) {
+  return json({
+    error: 'Use either offset or beforeRollCall, not both.'
+  }, 400);
+}
   const controller = new AbortController();
 
   const timer = setTimeout(
@@ -117,12 +143,17 @@ export default async (request) => {
   try {
     // Step 1: Retrieve the official roll-call index.
     const indexData = await getFunctionData(
-      'house-votes-index',
-      {
+  'house-votes-index',
+  cursorProvided
+    ? {
+        year,
+        beforeRollCall
+      }
+    : {
         year,
         offset
       }
-    );
+);
 
     if (
       !Array.isArray(indexData.rollCalls) ||
@@ -291,11 +322,25 @@ export default async (request) => {
     const partial =
       failedRollCalls.length > 0;
 
-    // Do not advance pagination if records failed.
-    const nextOffset = partial
-      ? offset
-      : indexData.pagination?.nextOffset ?? null;
+    // Preserve the original offset behavior.
+const nextOffset = cursorProvided
+  ? null
+  : partial
+    ? offset
+    : indexData.pagination?.nextOffset ?? null;
 
+// Establish a stable retry boundary.
+const retryBeforeRollCall =
+  partial && rollCalls.length > 0
+    ? cursorProvided
+      ? beforeRollCall
+      : rollCalls[0] + 1
+    : null;
+
+// Do not advance the cursor if records failed.
+const nextBeforeRollCall = partial
+  ? retryBeforeRollCall
+  : indexData.pagination?.nextBeforeRollCall ?? null;
     // Step 5: Return the combined response.
     return json({
       success: true,
@@ -340,16 +385,28 @@ export default async (request) => {
       },
 
       pagination: {
-        offset,
-        pageSize,
-        nextOffset,
+  mode: cursorProvided
+    ? 'cursor'
+    : 'offset',
 
-        hasMore:
-          partial ||
-          Boolean(indexData.pagination?.hasMore),
+  offset: cursorProvided
+    ? null
+    : offset,
 
-        retryRequired: partial
-      },
+  beforeRollCall,
+
+  pageSize,
+
+  nextOffset,
+  nextBeforeRollCall,
+  retryBeforeRollCall,
+
+  hasMore:
+    partial ||
+    Boolean(indexData.pagination?.hasMore),
+
+  retryRequired: partial
+},
 
       source:
         'Clerk of the U.S. House of Representatives',
