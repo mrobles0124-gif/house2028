@@ -92,7 +92,7 @@ async function loadProfileVotes(profile, content, requestId) {
   }
   const year = profile.voteYear || new Date().getFullYear();
   const chamber = profile.office;
-  const endpoint = chamber === 'senate' ? 'senate-votes-history' : 'house-votes-history';
+  const endpoint = chamber === 'senate' ? 'senate-votes' : 'house-votes-history';
   const key = `${chamber}:${bioguideId}:${year}`;
   const current = () => activeProfile === profile &&
     requestId === profileRequestId && $('profileDialog').open &&
