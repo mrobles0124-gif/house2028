@@ -191,7 +191,14 @@ export default async (request) => {
 
     // Retrieve the main annual index.
     const indexHtml = await fetchPage(sourceUrl);
-
+return json({
+  success: true,
+  diagnostic: true,
+  sourceUrl,
+  htmlLength: indexHtml.length,
+  htmlPreview: indexHtml.slice(0, 5000),
+  durationMs: Date.now() - startedAt
+});
     visitedPages.add(sourceUrl);
 
     extractLinks(indexHtml, sourceUrl);
