@@ -80,69 +80,148 @@ export default async (request) => {
       return response.text();
     };
 
-    const indexHtml = await fetchPage(sourceUrl);
-
     const rollCalls = new Set();
     const archivePages = new Set();
+    const visitedPages = new Set();
+
+    const addRollCall = (value) => {
+      const number = Number(value);
+
+      if (
+        Number.isSafeInteger(number) &&
+        number > 0
+      ) {
+        rollCalls.add(number);
+      }
+    };
 
     const extractLinks = (html, baseUrl) => {
+      // Support quoted and unquoted HTML links.
       const links = html.matchAll(
-        /href\s*=\s*["']([^"']+)["']/gi
+        /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+))/gi
       );
 
       for (const match of links) {
+        const rawLink = (
+          match[1] ||
+          match[2] ||
+          match[3] ||
+          ''
+        ).replace(/&amp;|&#38;|&#x26;/gi, '&');
+
         let link;
 
         try {
-          link = new URL(match[1], baseUrl);
+          link = new URL(rawLink, baseUrl);
         } catch {
           continue;
         }
 
         if (
-          link.origin !== 'https://clerk.house.gov' ||
-          !link.pathname.startsWith(`/evs/${year}/`)
+          link.origin !== 'https://clerk.house.gov'
         ) {
           continue;
         }
 
-        const rollMatch = link.pathname.match(
-          /\/roll(\d+)\.xml$/i
-        );
+        // Recognize vote.asp?rollnumber=354&year=2026
+        if (/\/vote\.asp$/i.test(link.pathname)) {
+          const params = new Map(
+            [...link.searchParams].map(
+              ([key, value]) => [
+                key.toLowerCase(),
+                value
+              ]
+            )
+          );
 
-        if (rollMatch) {
-          const number = Number(rollMatch[1]);
+          const rollNumber = params.get('rollnumber');
+          const voteYear = params.get('year');
 
           if (
-            Number.isSafeInteger(number) &&
-            number > 0
+            rollNumber &&
+            (
+              Number(voteYear) === year ||
+              (
+                !voteYear &&
+                new RegExp(
+                  `^/evs(?:legacy)?/${year}/`,
+                  'i'
+                ).test(link.pathname)
+              )
+            )
           ) {
-            rollCalls.add(number);
+            addRollCall(rollNumber);
           }
 
           continue;
         }
 
+        // Accept both official directory formats.
+        const validDirectory = new RegExp(
+          `^/evs(?:legacy)?/${year}/`,
+          'i'
+        );
+
+        if (!validDirectory.test(link.pathname)) {
+          continue;
+        }
+
+        // Recognize direct XML or HTML vote links.
+        const rollMatch = link.pathname.match(
+          /\/roll(\d+)\.(?:xml|html?|asp)$/i
+        );
+
+        if (rollMatch) {
+          addRollCall(rollMatch[1]);
+          continue;
+        }
+
+        // Recognize annual archive pages.
         if (
-          /\/(?:ROLL_\d+|roll\d+)\.(?:asp|html?)$/i
+          /\/roll_\d+\.(?:asp|html?)$/i
             .test(link.pathname)
         ) {
+          link.hash = '';
+          link.search = '';
+
           archivePages.add(link.href);
         }
       }
     };
 
+    // Retrieve the main annual index.
+    const indexHtml = await fetchPage(sourceUrl);
+
+    visitedPages.add(sourceUrl);
+
     extractLinks(indexHtml, sourceUrl);
 
-    // Retrieve archive pages concurrently.
-    const archives = [...archivePages];
+    const indexRollCalls = rollCalls.size;
 
-    for (
-      let i = 0;
-      i < archives.length;
-      i += 4
-    ) {
-      const batch = archives.slice(i, i + 4);
+    // Follow archive links, including newly discovered pages.
+    while (true) {
+      const pending = [...archivePages].filter(
+        pageUrl => !visitedPages.has(pageUrl)
+      );
+
+      if (pending.length === 0) {
+        break;
+      }
+
+      // Prevent unexpectedly large crawling operations.
+      if (
+        visitedPages.size + pending.length > 50
+      ) {
+        throw new Error(
+          'House voting archive page limit exceeded.'
+        );
+      }
+
+      const batch = pending.slice(0, 4);
+
+      for (const pageUrl of batch) {
+        visitedPages.add(pageUrl);
+      }
 
       const pages = await Promise.all(
         batch.map(async (pageUrl) => ({
@@ -156,6 +235,7 @@ export default async (request) => {
       }
     }
 
+    // Deduplicate and sort before pagination.
     const sortedRollCalls = [...rollCalls]
       .sort((a, b) => b - a);
 
@@ -163,6 +243,19 @@ export default async (request) => {
       throw new Error(
         'No roll-call links were found in the index.'
       );
+    }
+
+    // Identify gaps in the discovered numbering.
+    const missingRollCalls = [];
+
+    for (
+      let i = 1;
+      i <= sortedRollCalls[0];
+      i++
+    ) {
+      if (!rollCalls.has(i)) {
+        missingRollCalls.push(i);
+      }
     }
 
     const selectedRollCalls = sortedRollCalls.slice(
@@ -176,12 +269,29 @@ export default async (request) => {
     return json({
       success: true,
       year,
+
       latestRollCall: sortedRollCalls[0],
+
       oldestDiscoveredRollCall:
         sortedRollCalls[sortedRollCalls.length - 1],
+
       totalDiscovered: sortedRollCalls.length,
-      archivePagesChecked: archives.length,
+
+      indexRollCalls,
+
+      archivePagesChecked:
+        visitedPages.size - 1,
+
+      missingRollCalls,
+
+      missingRollCallCount:
+        missingRollCalls.length,
+
+      continuousSequence:
+        missingRollCalls.length === 0,
+
       rollCalls: selectedRollCalls,
+
       count: selectedRollCalls.length,
 
       pagination: {
@@ -194,24 +304,30 @@ export default async (request) => {
       },
 
       source: 'Clerk of the U.S. House of Representatives',
+
       sourceUrl,
+
       retrievedAt: new Date().toISOString(),
+
       durationMs: Date.now() - startedAt,
 
       note:
         'Roll-call numbers discovered in the official ' +
-        'index and recognized archive pages. ' +
-        'Coverage must be validated before treating ' +
-        'this as a complete annual index.'
+        'index and recognized archive pages. A continuous ' +
+        'numbering sequence does not independently prove ' +
+        'complete voting-record coverage.'
     });
 
   } catch (error) {
     return json({
       success: false,
+
       error: controller.signal.aborted
         ? 'House voting index lookup timed out.'
         : 'Unable to retrieve the House voting index.',
+
       detail: error?.message || null,
+
       durationMs: Date.now() - startedAt
     }, 502);
 
