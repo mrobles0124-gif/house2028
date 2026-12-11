@@ -230,7 +230,7 @@ export default async (request) => {
       readText(xml, 'vote_result');
 
     const majorityRequired =
-      readText(xml, 'majority_required');
+      readText(xml, 'majority_requirement');
 
     if (!officialDate || !question || !result) {
       throw new Error(
