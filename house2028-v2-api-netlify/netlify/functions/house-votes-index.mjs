@@ -118,10 +118,25 @@ export default async (request) => {
         }
 
         if (
-          link.origin !== 'https://clerk.house.gov'
-        ) {
-          continue;
-        }
+  link.hostname !== 'clerk.house.gov' ||
+  !['http:', 'https:'].includes(link.protocol)
+) {
+  continue;
+}
+
+// Normalize official legacy links to HTTPS.
+link.protocol = 'https:';
+
+// Normalize legacy archive paths.
+if (
+  link.pathname.startsWith(`/evs/${year}/`) &&
+  /\/roll_\d+\.(?:asp|html?)$/i.test(link.pathname)
+) {
+  link.pathname = link.pathname.replace(
+    '/evs/',
+    '/evslegacy/'
+  );
+}
 
         // Recognize vote.asp?rollnumber=354&year=2026
         if (/\/vote\.asp$/i.test(link.pathname)) {
@@ -191,14 +206,7 @@ export default async (request) => {
 
     // Retrieve the main annual index.
     const indexHtml = await fetchPage(sourceUrl);
-return json({
-  success: true,
-  diagnostic: true,
-  sourceUrl,
-  htmlLength: indexHtml.length,
-  htmlPreview: indexHtml.slice(0, 5000),
-  durationMs: Date.now() - startedAt
-});
+
     visitedPages.add(sourceUrl);
 
     extractLinks(indexHtml, sourceUrl);
