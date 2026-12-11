@@ -1,7 +1,7 @@
 
 const DATA_URL =
-  'https://raw.githubusercontent.com/' +
-  'unitedstates/congress-legislators/main/' +
+  'https://unitedstates.github.io/' +
+  'congress-legislators/' +
   'legislators-current.json';
 
 const json = (body, status = 200) =>
