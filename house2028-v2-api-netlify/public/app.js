@@ -114,7 +114,7 @@ async function loadProfileVotes(profile, content, requestId) {
   try {
     let pending = houseVoteCache.get(key);
     if (!pending) {
-      pending = requestAPI(`/.netlify/functions/house-votes?${new URLSearchParams({bioguideId, year})}`)
+      pending = requestAPI(`/.netlify/functions/house-votes-history?${new URLSearchParams({bioguideId, year})}`)
         .then(data => {
           validateVotePage(data, bioguideId, year);
           return data;
@@ -500,7 +500,7 @@ function renderHouseVotes(data, root, bioguideId, year, current) {
     try {
       const params = new URLSearchParams({bioguideId, year});
       if (requestedCursor !== null) params.set('beforeRollCall', String(requestedCursor));
-      const page = await requestAPI(`/.netlify/functions/house-votes?${params}`);
+      const page = await requestAPI(`/.netlify/functions/house-votes-history?${params}`);
       if (!current()) return;
       acceptPage(page, requestedCursor);
       if (requestedCursor === null && !retry) houseVoteCache.set(`${bioguideId}:${year}`, Promise.resolve(page));
