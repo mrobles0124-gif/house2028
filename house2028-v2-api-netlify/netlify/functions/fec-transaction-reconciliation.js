@@ -113,7 +113,7 @@ async function getFilingControls(event) {
   return data;
 }
 
-exports.handler = async function (event) {
+async function reconcile(event, includeInternalRecords = false) {
   const startedAt = Date.now();
 
   if (event.httpMethod !== "GET") {
@@ -1017,6 +1017,8 @@ exports.handler = async function (event) {
       transactionSamples:
         eligibleTransactions.slice(0, 10),
 
+      ...(includeInternalRecords ? { internalRecords: eligibleTransactions } : {}),
+
       dataQuality: {
         reportControlsReconciled,
         coverageAdjustedControls:
@@ -1059,3 +1061,6 @@ exports.handler = async function (event) {
     });
   }
 };
+
+exports.handler = event => reconcile(event, false);
+exports.reconcileInternal = event => reconcile(event, true);
