@@ -175,8 +175,11 @@ exports.handler = async function (event) {
           ),
 
           transfersFromAuthorizedCommittees: numberOrNull(
-            total.transfers_from_affiliated_committee
-          ),
+  total.transfers_from_other_authorized_committee
+),
+
+transactionCoverageDate:
+  total.transaction_coverage_date ?? null,
 
           contributionRefunds: numberOrNull(
             total.contribution_refunds
