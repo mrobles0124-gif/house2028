@@ -1,6 +1,29 @@
 
 const FEC_BASE = "https://api.open.fec.gov/v1";
 
+const RECEIPT_CATEGORIES = Object.freeze({
+  all: {
+    lineNumber: null,
+    label: "Political committee receipts"
+  },
+  political: {
+    lineNumber: "F3-11C",
+    label: "Other political committee contributions"
+  },
+  party: {
+    lineNumber: "F3-11B",
+    label: "Political party contributions"
+  },
+  transfers: {
+    lineNumber: "F3-12",
+    label: "Transfers from other authorized committees"
+  },
+  other: {
+    lineNumber: "F3-15",
+    label: "Other receipts"
+  }
+});
+
 const HEADERS = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store"
@@ -53,6 +76,28 @@ exports.handler = async function (event) {
   }
 
   const query = event.queryStringParameters || {};
+
+  const category = String(
+    query.category ?? "all"
+  ).trim().toLowerCase();
+
+  if (
+    !Object.prototype.hasOwnProperty.call(
+      RECEIPT_CATEGORIES,
+      category
+    )
+  ) {
+    return respond(400, {
+      success: false,
+      error: "Invalid receipt category.",
+      allowedCategories: Object.keys(
+        RECEIPT_CATEGORIES
+      )
+    });
+  }
+
+  const selectedCategory =
+    RECEIPT_CATEGORIES[category];
 
   const committeeId = String(
     query.committeeId || ""
@@ -169,21 +214,49 @@ exports.handler = async function (event) {
     });
   }
 
+  // Construct public source URL.
+
+  const sourceParams = new URLSearchParams({
+    committee_id: committeeId,
+    two_year_transaction_period: String(cycle)
+  });
+
+  if (selectedCategory.lineNumber) {
+    sourceParams.set(
+      "line_number",
+      selectedCategory.lineNumber
+    );
+  }
+
   const sourceUrl =
-    `https://www.fec.gov/data/receipts/` +
-    `?committee_id=${committeeId}` +
-    `&two_year_transaction_period=${cycle}`;
+    `https://www.fec.gov/data/receipts/?${sourceParams}`;
 
   try {
     const params = new URLSearchParams({
       api_key: apiKey,
       committee_id: committeeId,
       two_year_transaction_period: String(cycle),
-      contributor_type: "committee",
       per_page: String(pageSize),
       sort: "-contribution_receipt_date",
       sort_nulls_last: "true"
     });
+
+    // Preserve original behavior for category=all.
+    // Other categories use Form 3 reporting lines.
+
+    if (category === "all") {
+      params.set(
+        "contributor_type",
+        "committee"
+      );
+    } else {
+      params.set(
+        "line_number",
+        selectedCategory.lineNumber
+      );
+    }
+
+    // Apply pagination cursor.
 
     if (lastIndex) {
       params.set("last_index", lastIndex);
@@ -220,6 +293,7 @@ exports.handler = async function (event) {
           retryable:
             response.status === 429 ||
             response.status >= 500,
+          category,
           source: "Federal Election Commission",
           sourceUrl,
           durationMs: Date.now() - startedAt
@@ -232,6 +306,9 @@ exports.handler = async function (event) {
     if (!Array.isArray(data.results)) {
       throw new Error("Invalid FEC response.");
     }
+
+    // Normalize transactions while preserving raw
+    // reporting classifications and missing values.
 
     const transactions = data.results.map((item) => {
       const reportedContributorId = cleanText(
@@ -255,7 +332,9 @@ exports.handler = async function (event) {
           item.transaction_id
         ),
 
-        recordId: cleanText(item.sub_id),
+        recordId: cleanText(
+          item.sub_id
+        ),
 
         recipientCommitteeId: cleanText(
           item.committee_id
@@ -295,9 +374,31 @@ exports.handler = async function (event) {
           item.line_number
         ),
 
+        filingForm: cleanText(
+          item.filing_form
+        ),
+
+        fileNumber: cleanText(
+          item.file_number
+        ),
+
+        backReferenceTransactionId: cleanText(
+          item.back_reference_transaction_id
+        ),
+
+        conduitCommitteeId: cleanText(
+          item.conduit_committee_id
+        ),
+
+        conduitCommitteeName: cleanText(
+          item.conduit_committee_name
+        ),
+
         memoCode,
 
-        memoText: cleanText(item.memo_text),
+        memoText: cleanText(
+          item.memo_text
+        ),
 
         isMemoEntry:
           memoCode === null
@@ -321,6 +422,8 @@ exports.handler = async function (event) {
             : null
       };
     });
+
+    // Extract pagination metadata.
 
     const pagination = data.pagination || {};
 
@@ -358,8 +461,29 @@ exports.handler = async function (event) {
 
       currency: "USD",
 
+      category,
+
+      categoryLabel: selectedCategory.label,
+
+      appliedFilters: {
+        contributorType:
+          category === "all"
+            ? "committee"
+            : null,
+
+        filingForm:
+          selectedCategory.lineNumber
+            ? "F3"
+            : null,
+
+        lineNumber:
+          selectedCategory.lineNumber
+      },
+
       sourceType:
-        "Itemized political committee receipts",
+        category === "all"
+          ? "Itemized political committee receipts"
+          : "Itemized Form 3 receipts",
 
       transactions,
 
@@ -380,10 +504,12 @@ exports.handler = async function (event) {
         nextCursor: hasMore
           ? {
               lastIndex: nextIndex,
+
               lastReceiptDate:
                 nextSortNullOnly
                   ? null
                   : nextReceiptDate,
+
               sortNullOnly: nextSortNullOnly
             }
           : null
@@ -409,7 +535,7 @@ exports.handler = async function (event) {
       durationMs: Date.now() - startedAt,
 
       note:
-        "These are itemized receipts returned by the FEC political committee contributor filter. Records may include memo entries, transfers, adjustments or other reporting classifications. Not every contributing committee is a PAC. Transaction amounts should not be aggregated into definitive contribution totals without classification, amendment and duplicate-record checks. Independent expenditures are not included."
+        "These are itemized FEC receipts returned using the selected filter. Records may include memo entries, transfers, adjustments or other reporting classifications. Reporting-line classifications do not independently establish contributor identity. Transaction amounts should not be aggregated into definitive totals without classification, amendment and duplicate-record checks. Itemized receipts do not necessarily represent all reported receipts. Independent expenditures are not included. Pagination cursors must be reused with the same committee, reporting cycle and category."
     });
 
   } catch (error) {
@@ -417,6 +543,7 @@ exports.handler = async function (event) {
       success: false,
       error: "Unable to retrieve political contributions.",
       retryable: true,
+      category,
       source: "Federal Election Commission",
       sourceUrl,
       durationMs: Date.now() - startedAt
