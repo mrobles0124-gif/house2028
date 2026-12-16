@@ -1,4 +1,4 @@
-const { initializeBlobs } = require("./lib/fec-identity-cache");
+const { initializeBlobs, createCache } = require("./lib/fec-identity-cache");
 const {
   reconcileInternal
 } = require('./fec-transaction-reconciliation.js');
@@ -10,7 +10,7 @@ const {
   resolveBulkIdentities
 } = require('./fec-bulk-identity.js');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 const MAX_BULK_IDENTITIES = 500;
 const BULK_BATCH_SIZE = 100;
@@ -364,90 +364,47 @@ exports.handler = async event => {
     // 5. HISTORICAL CLASSIFICATION
     // ====================================
 
-    const historicalResolved = new Map();
-
-    const selectedHistoricalIds =
-      prioritizedIds
-        .filter(id =>
-          bulkResolved.get(id)
-            ?.identityVerified === true
-        )
-        .slice(0, MAX_HISTORICAL_IDENTITIES);
-
+    const historyStore = createCache('historical', cycle);
+    const historicalCandidates = prioritizedIds.filter(id =>
+      bulkResolved.get(id)?.identityVerified === true);
+    const historicalResolved = await historyStore.readMany(historicalCandidates);
+    const cachedHistoricalCount = historicalResolved.size;
+    const pending = historicalCandidates.filter(id => !historicalResolved.has(id));
+    // Rotate through unresolved candidates every minute, including failures.
+    // No negative identity records are persisted. Initial priority is preserved
+    // within each five-ID window; time rotation prevents permanent starvation.
+    const windowCount = Math.ceil(pending.length / MAX_HISTORICAL_IDENTITIES);
+    const windowIndex = windowCount ? Math.floor(Date.now() / 60000) % windowCount : 0;
+    const selectedHistoricalIds = pending.slice(windowIndex * MAX_HISTORICAL_IDENTITIES,
+      (windowIndex + 1) * MAX_HISTORICAL_IDENTITIES);
     let historicalLookupFailed = false;
     let historicalLookupAttempted = false;
     let historicalBudgetExhausted = false;
-
-    if (
-      selectedHistoricalIds.length &&
-      !bulkRateLimited
-    ) {
-
+    let historicalNewCache = null;
+    if (selectedHistoricalIds.length && !bulkRateLimited) {
       if (hasLookupTime(started)) {
-
         historicalLookupAttempted = true;
-
         try {
-
-          const r = await identity.handler({
-            ...event,
-
-            queryStringParameters: {
-              cycle: String(cycle),
-
-              committeeIds:
-                selectedHistoricalIds.join(',')
-            }
-          });
-
+          const r = await identity.handler({...event, queryStringParameters: {
+            cycle: String(cycle), committeeIds: selectedHistoricalIds.join(',')
+          }});
           const d = JSON.parse(r.body);
-
-          if (
-            r.statusCode !== 200 ||
-            !d.success ||
-            !Array.isArray(d.identities)
-          ) {
-            throw Error(
-              'Historical identity lookup failed'
-            );
+          if (r.statusCode !== 200 || !d.success || !Array.isArray(d.identities)) {
+            throw Error('Historical identity lookup failed');
           }
-
-          historicalCache = d.cache || null;
-          const selectedSet = new Set(
-            selectedHistoricalIds
-          );
-
+          historicalNewCache = d.cache || null;
+          const selected = new Set(selectedHistoricalIds);
           for (const item of d.identities) {
-
-            if (
-              selectedSet.has(item.committeeId) &&
-              Number(item.cycle) === cycle
-            ) {
-
-              historicalResolved.set(
-                item.committeeId,
-                item
-              );
+            if (selected.has(item.committeeId) && Number(item.cycle) === cycle) {
+              historicalResolved.set(item.committeeId, item);
             }
           }
-
-          if (
-            historicalResolved.size !==
-            selectedHistoricalIds.length
-          ) {
-            historicalLookupFailed = true;
-          }
-
-        } catch {
-
-          historicalLookupFailed = true;
-        }
-
-      } else {
-
-        historicalBudgetExhausted = true;
-      }
+          historicalLookupFailed = selectedHistoricalIds.some(id =>
+            historicalResolved.get(id)?.cycleClassificationVerified !== true);
+        } catch { historicalLookupFailed = true; }
+      } else { historicalBudgetExhausted = true; }
     }
+    historicalCache = historyStore.stats();
 
     // ====================================
     // 6. MERGE IDENTITIES WITH LEDGER
@@ -867,7 +824,12 @@ exports.handler = async event => {
         historical: {
 
           priority:
-            'absolute_contribution_amount',
+            'absolute_contribution_amount_rotating_windows',
+          cachedClassifications: cachedHistoricalCount,
+          candidateCount: historicalCandidates.length,
+          pendingBeforeLookup: pending.length,
+          windowIndex, windowCount,
+          newLookupCache: historicalNewCache,
 
           maxIdentities:
             MAX_HISTORICAL_IDENTITIES,
