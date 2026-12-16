@@ -1,5 +1,6 @@
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
+const { createCache } = require("./lib/fec-identity-cache");
 const FEC_BASE = "https://api.open.fec.gov/v1";
 const MAX_IDS = 5;
 const REQUEST_TIMEOUT_MS = 7000;
@@ -519,10 +520,12 @@ exports.handler = async function (event) {
   }
 
   try {
+    const cache = createCache("historical", cycle);
+    const cached = await cache.readMany(committeeIds);
     const identities = await Promise.all(
       committeeIds.map(
         committeeId =>
-          resolveCommittee(
+          cached.get(committeeId) || resolveCommittee(
             committeeId,
             cycle,
             apiKey
@@ -530,6 +533,7 @@ exports.handler = async function (event) {
       )
     );
 
+    await cache.writeMany(identities.filter(item => !cached.has(item.committeeId)).map(item => [item.committeeId, item]));
     const verifiedCount = identities.filter(
       item => item.identityVerified
     ).length;
@@ -562,6 +566,7 @@ exports.handler = async function (event) {
               : "unresolved",
 
       identities,
+      cache: cache.stats(),
 
       summary: {
         requestedCount: requestedIds.length,
@@ -594,7 +599,8 @@ exports.handler = async function (event) {
       },
 
       dataQuality: {
-        officialCommitteeLookupPerformed: true,
+        officialCommitteeLookupPerformed: cached.size < committeeIds.length,
+        persistentCacheEnabled: cache.enabled,
 
         allCommitteeIdentitiesVerified:
           verifiedCount === committeeIds.length,
