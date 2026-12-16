@@ -1,7 +1,22 @@
 const DAY = 86400000;
 function createCache(kind, cycle) {
-  let store;
-  try { store = require('@netlify/blobs').getStore({name:'fec-identity-v1', consistency:'strong'}); } catch {}
+let store;
+
+try {
+  const { getStore } = require('@netlify/blobs');
+
+  store = getStore({
+    name: 'fec-identity-v1',
+    consistency: 'strong'
+  });
+
+  console.log('[FEC Cache] Storage initialized successfully');
+} catch (error) {
+  console.error('[FEC Cache] Initialization failed:', {
+    name: error.name,
+    message: error.message
+  });
+}
   const enabled = Boolean(store);
   const metrics = {enabled, hits:0, misses:0, writes:0, errors:0, bypassed:0};
   const year = new Date().getUTCFullYear();
