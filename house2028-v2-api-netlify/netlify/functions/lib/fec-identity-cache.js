@@ -1,4 +1,15 @@
 const DAY = 86400000;
+function initializeBlobs(event) {
+  try {
+    require('@netlify/blobs').connectLambda(event);
+    return true;
+  } catch (error) {
+    console.error('[FEC Cache] Context initialization failed:', {
+      name: error.name
+    });
+    return false;
+  }
+}
 function createCache(kind, cycle) {
 let store;
 
@@ -51,4 +62,4 @@ try {
     });
   }};
 }
-module.exports={createCache};
+module.exports = { createCache, initializeBlobs };
