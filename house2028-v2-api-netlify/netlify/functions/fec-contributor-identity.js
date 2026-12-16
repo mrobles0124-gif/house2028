@@ -1,6 +1,6 @@
 
 const VERSION = "1.1.0";
-const { createCache } = require("./lib/fec-identity-cache");
+const { createCache, initializeBlobs } = require("./lib/fec-identity-cache");
 const FEC_BASE = "https://api.open.fec.gov/v1";
 const MAX_IDS = 5;
 const REQUEST_TIMEOUT_MS = 7000;
@@ -460,6 +460,7 @@ async function resolveCommittee(
 }
 
 exports.handler = async function (event) {
+  initializeBlobs(event);
   const startedAt = Date.now();
 
   if (event.httpMethod !== "GET") {
