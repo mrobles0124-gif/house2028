@@ -288,3 +288,5 @@
     grid-template-columns: 1fr;
   }
 }
+
+.funding-panel{display:grid;gap:16px}.funding-grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start}.funding-card{border:1px solid #8493a355;border-radius:12px;padding:16px;min-width:0;overflow-wrap:anywhere}.funding-card h3{margin:0 0 14px}.funding-label{font-size:.85rem;opacity:.85;display:block;margin:8px 0}.funding-value{font-size:1.45rem;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:12px}.funding-sub{border-top:1px solid #8493a355;margin-top:16px;padding-top:10px}.funding-list{padding-left:20px}.funding-list li{padding:8px 0;border-bottom:1px solid #8493a333}.funding-list strong,.funding-list a{display:block}.funding-card details{margin:12px 0}.funding-card summary{cursor:pointer;font-weight:600}.funding-panel select{max-width:100%}

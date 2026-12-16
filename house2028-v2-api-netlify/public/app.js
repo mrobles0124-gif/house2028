@@ -67,7 +67,7 @@ const voteCache = new Map();
 let profileRequestId = 0;
 
 function openProfile(person, office, votes = null, demo = false) {
-  activeProfile = { person, office, votes, demo };
+  activeProfile = { person, office, votes, demo, fundingCycle: person.fundingCycle };
 
   $('profileName').textContent =
     person.name || 'Name unavailable';
@@ -77,12 +77,12 @@ function openProfile(person, office, votes = null, demo = false) {
     `${person.state || 'Location unavailable'} · ` +
     (office === 'house'
       ? `U.S. House — District ${person.district}`
-      : 'U.S. Senate');
+      : office === 'candidate' ? 'FEC candidate record' : 'U.S. Senate');
 
   // Open immediately, before making voting API requests.
   $('profileDialog').showModal();
 
-  selectProfileTab('votes');
+  selectProfileTab(office === 'candidate' ? 'funding' : 'votes');
 }
 async function loadProfileVotes(profile, content, requestId) {
   const bioguideId = profile.person.bioguideId;
@@ -173,7 +173,9 @@ function selectProfileTab(tab) {
 if (tab === 'votes') {
   const profile = activeProfile;
 
-  if (profile.demo) {
+  if (profile.office === 'candidate') {
+    content.append(element('p','micro','Voting records require a separately verified congressional profile.'));
+  } else if (profile.demo) {
     content.append(element(
       'p',
       'micro',
@@ -188,13 +190,7 @@ if (tab === 'votes') {
 }
 
   if (tab === 'funding') {
-    content.append(
-      element('h3', '', 'Campaign Funding'),
-      element('p', 'micro',
-        'Campaign finance data is not connected yet. ' +
-        'Future records will identify election cycles, ' +
-        'committees, contributions, and independent expenditures.')
-    );
+    window.renderFunding(activeProfile, content, () => requestId === profileRequestId && $('profileDialog').open);
   }
 
   if (tab === 'disclosures') {
@@ -655,6 +651,10 @@ function renderCandidates(data, root) {
       'View official FEC record ↗'
     );
 
+    const fundingButton = element('button', 'view-profile', 'View funding profile →');
+    fundingButton.type = 'button';
+    fundingButton.onclick = () => openProfile({...candidate, fundingCycle: Number(year)}, 'candidate');
+    card.append(fundingButton);
     grid.append(card);
   }
 

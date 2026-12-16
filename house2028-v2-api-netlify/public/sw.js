@@ -1,10 +1,11 @@
-const CACHE = 'house2028-v3-static-5';
+const CACHE = 'house2028-v3-static-6';
 
 const ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
+  '/funding.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
