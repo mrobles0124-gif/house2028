@@ -18,7 +18,7 @@ try {
 
   store = getStore({
     name: 'fec-identity-v1',
-    consistency: 'strong'
+    consistency: 'eventual'
   });
 
   console.log('[FEC Cache] Storage initialized successfully');
