@@ -10,7 +10,7 @@ const {
   resolveBulkIdentities
 } = require('./fec-bulk-identity.js');
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 const MAX_BULK_IDENTITIES = 500;
 const BULK_BATCH_SIZE = 100;
@@ -249,6 +249,8 @@ exports.handler = async event => {
       );
 
     const bulkDiagnostics = [];
+    const bulkCache = [];
+    let historicalCache = null;
 
     let bulkRequestsMade = 0;
     let bulkLookupFailed = false;
@@ -299,6 +301,7 @@ exports.handler = async event => {
           throw Error('Bulk identity failure');
         }
 
+        if (result.cache) bulkCache.push(result.cache);
         const unprocessed = new Set(
           result.retrieval?.unprocessedIds || []
         );
@@ -408,6 +411,7 @@ exports.handler = async event => {
             );
           }
 
+          historicalCache = d.cache || null;
           const selectedSet = new Set(
             selectedHistoricalIds
           );
@@ -889,7 +893,8 @@ exports.handler = async event => {
             bulkRateLimited
         },
 
-        persistentCacheEnabled: false,
+        persistentCacheEnabled: bulkCache.some(c => c.enabled) || historicalCache?.enabled === true,
+        cache: {bulk: bulkCache, historical: historicalCache},
 
         lookupBudgetMs:
           LOOKUP_BUDGET_MS
@@ -916,7 +921,7 @@ exports.handler = async event => {
         postEnrichmentControlMatch: true,
 
         bulkIdentityResolutionPerformed:
-          bulkRequestsMade > 0,
+          bulkRequestsMade > 0 || bulkCache.some(c => c.hits > 0),
 
         bulkIdentityRetrievalComplete:
           bulkRetrievalComplete,

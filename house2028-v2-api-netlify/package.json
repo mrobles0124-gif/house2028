@@ -1,0 +1,16 @@
+{
+  "name": "house2028-v2-api-netlify",
+  "version": "1.0.0",
+  "description": "An independent, nonpartisan educational PWA. No election advice, endorsements, or candidate recommendations. **The bundled sample names are fictional.** Live mode displays **current House members only**, not verified 2028 candidates.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@netlify/blobs": "10.7.13"
+  }
+}
