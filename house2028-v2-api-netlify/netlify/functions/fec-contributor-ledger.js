@@ -1,4 +1,4 @@
-
+const { initializeBlobs } = require("./lib/fec-identity-cache");
 const {
   reconcileInternal
 } = require('./fec-transaction-reconciliation.js');
@@ -58,6 +58,7 @@ function hasLookupTime(started) {
 // ========================================
 
 exports.handler = async event => {
+  initializeBlobs(event);
 
   const started = Date.now();
 

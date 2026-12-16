@@ -2,7 +2,7 @@
 const BASE = "https://api.open.fec.gov/v1";
 
 const VERSION = "1.1.0";
-const { createCache } = require("./lib/fec-identity-cache");
+const { createCache, initializeBlobs } = require("./lib/fec-identity-cache");
 const BATCH_SIZE = 100;
 const MAX_IDS = 500;
 const MAX_CONCURRENT = 2;
@@ -530,6 +530,7 @@ async function resolveBulkIdentities(
 // ========================================
 
 exports.handler = async (event) => {
+  initializeBlobs(event);
 
   if (event.httpMethod !== "GET") {
 
