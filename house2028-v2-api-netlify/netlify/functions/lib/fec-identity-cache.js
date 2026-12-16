@@ -43,7 +43,14 @@ try {
         const item=items[cursor++];
         let timer;
         try { await Promise.race([fn(item),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('cache timeout')),Math.max(1,deadline-Date.now()));})]); }
-        catch { metrics.errors++; } finally { clearTimeout(timer); }
+        catch (error) {
+  metrics.errors++;
+  console.error('[FEC Cache] Operation failed:', {
+    kind,
+    name: error.name,
+    message: error.message
+  });
+} finally { clearTimeout(timer); }
       }
     }));
     metrics.bypassed += items.length-cursor;
