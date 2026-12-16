@@ -1,7 +1,8 @@
 
 const BASE = "https://api.open.fec.gov/v1";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
+const { createCache } = require("./lib/fec-identity-cache");
 const BATCH_SIZE = 100;
 const MAX_IDS = 500;
 const MAX_CONCURRENT = 2;
@@ -246,7 +247,9 @@ async function resolveBulkIdentities(
     );
   }
 
-  const batches = chunk(ids, BATCH_SIZE);
+  const cache = createCache("bulk", cycle);
+  const cached = await cache.readMany(ids);
+  const batches = chunk(ids.filter(id => !cached.has(id)), BATCH_SIZE);
 
   const results = [];
 
@@ -282,8 +285,8 @@ async function resolveBulkIdentities(
     );
   }
 
-  const identityMap = new Map();
-  const processedIds = new Set();
+  const identityMap = new Map(cached);
+  const processedIds = new Set(cached.keys());
   const missingIds = new Set();
   const unresolvedIds = new Set();
 
@@ -318,7 +321,7 @@ async function resolveBulkIdentities(
 
       identityMap.set(
         id,
-        summarizeRecord(record)
+        { ...summarizeRecord(record), status: "identity_verified" }
       );
     }
 
@@ -330,6 +333,7 @@ async function resolveBulkIdentities(
     }
   }
 
+  await cache.writeMany([...identityMap].filter(([id]) => !cached.has(id)));
   const unprocessedIds = ids.filter(
     id => !processedIds.has(id)
   );
@@ -452,6 +456,7 @@ async function resolveBulkIdentities(
       unprocessedIds
     },
 
+    cache: cache.stats(),
     missingIds: [...missingIds],
 
     unresolvedIds: [...unresolvedIds],
@@ -497,7 +502,7 @@ async function resolveBulkIdentities(
       identifierDeduplication: true,
       responseIntegrityValidation: true,
       historicalClassificationVerified: false,
-      persistentCacheEnabled: false,
+      persistentCacheEnabled: cache.enabled,
       transactionAttributionVerified: false,
       contributorRankingsReady: false
     },
