@@ -221,7 +221,7 @@ async function reconcile(event, includeInternalRecords = false) {
         cycle,
         category,
         status: "controls_unavailable",
-        reconciliationVersion: "1.0.0",
+        reconciliationVersion: "1.0.1",
         expectedAmount: null,
         observedAmount: null,
         variance: null,
@@ -369,6 +369,7 @@ async function reconcile(event, includeInternalRecords = false) {
     let paginationExhausted = false;
     let stopReason = "max_pages_reached";
     let upstreamError = null;
+    let retryAttempts = 0;
 
     while (pagesFetched < MAX_PAGES) {
       const remaining =
@@ -411,36 +412,21 @@ async function reconcile(event, includeInternalRecords = false) {
 
       let data;
 
-      try {
-        const response = await fetch(
-          `${FEC_BASE}/schedules/schedule_a/?${params}`,
-          {
-            headers: {
-              Accept: "application/json"
-            },
-            signal: AbortSignal.timeout(
-              Math.min(10000, remaining - 500)
-            )
-          }
-        );
-
-        if (!response.ok) {
-          upstreamError =
-            `FEC returned HTTP ${response.status}`;
-
-          stopReason = "upstream_error";
-          break;
-        }
-
-        data = await response.json();
-
-      } catch (error) {
-        upstreamError =
-          "Transaction retrieval failed or timed out.";
-
-        stopReason = "upstream_error";
-        break;
+      for (let attempt=0; attempt<2; attempt++) {
+        const left=TIME_BUDGET_MS-(Date.now()-startedAt);
+        if(left<1500){stopReason="time_budget_reached";break;}
+        let retryable=true;
+        try {
+          const response=await fetch(`${FEC_BASE}/schedules/schedule_a/?${params}`, {headers:{Accept:"application/json"},signal:AbortSignal.timeout(Math.min(10000,left-500))});
+          if(response.ok){data=await response.json();upstreamError=null;break;}
+          upstreamError=`FEC returned HTTP ${response.status}`;
+          retryable=[408,500,502,503,504].includes(response.status) && !response.headers.get('retry-after');
+        } catch {upstreamError="Transaction retrieval failed or timed out.";}
+        stopReason="upstream_error";
+        if(!retryable||attempt===1||TIME_BUDGET_MS-(Date.now()-startedAt)<2000)break;
+        retryAttempts++;await new Promise(resolve=>setTimeout(resolve,250));
       }
+      if(!data)break;
 
       if (!Array.isArray(data.results)) {
         stopReason = "invalid_upstream_response";
@@ -933,7 +919,7 @@ async function reconcile(event, includeInternalRecords = false) {
       category,
       categoryLabel: config.label,
       currency: "USD",
-      reconciliationVersion: "1.0.0",
+      reconciliationVersion: "1.0.1",
       status,
 
       coverage: {
@@ -985,7 +971,8 @@ async function reconcile(event, includeInternalRecords = false) {
         paginationExhausted,
         retrievalComplete,
         stopReason,
-        upstreamError
+        upstreamError,
+        retryAttempts
       },
 
       reconciliation: {

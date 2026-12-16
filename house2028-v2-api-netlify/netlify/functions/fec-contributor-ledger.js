@@ -10,7 +10,8 @@ const {
   resolveBulkIdentities
 } = require('./fec-bulk-identity.js');
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
+const {reconciled, cooldown} = require('./lib/fec-ledger-cache');
 
 const MAX_BULK_IDENTITIES = 500;
 const BULK_BATCH_SIZE = 100;
@@ -75,8 +76,7 @@ exports.handler = async event => {
     // 1. FINANCIAL RECONCILIATION
     // ====================================
 
-    const response =
-      await reconcileInternal(event);
+    const {response, metrics: transactionCache} = await reconciled(event, reconcileInternal);
 
     const data = JSON.parse(response.body);
 
@@ -111,6 +111,9 @@ exports.handler = async event => {
         category,
         status: 'ledger_blocked',
         reconciliationStatus: status,
+        retrieval: data.retrieval || null,
+        transactionCache,
+        reconciliationDurationMs: data.durationMs,
         financialControl,
         coverage,
         complete: false,
@@ -365,18 +368,14 @@ exports.handler = async event => {
     // ====================================
 
     const historyStore = createCache('historical', cycle);
-    const historicalCandidates = prioritizedIds.filter(id =>
-      bulkResolved.get(id)?.identityVerified === true);
+    const historicalCandidates = selectedBulkIds;
     const historicalResolved = await historyStore.readMany(historicalCandidates);
     const cachedHistoricalCount = historicalResolved.size;
     const pending = historicalCandidates.filter(id => !historicalResolved.has(id));
-    // Rotate through unresolved candidates every minute, including failures.
-    // No negative identity records are persisted. Initial priority is preserved
-    // within each five-ID window; time rotation prevents permanent starvation.
-    const windowCount = Math.ceil(pending.length / MAX_HISTORICAL_IDENTITIES);
-    const windowIndex = windowCount ? Math.floor(Date.now() / 60000) % windowCount : 0;
-    const selectedHistoricalIds = pending.slice(windowIndex * MAX_HISTORICAL_IDENTITIES,
-      (windowIndex + 1) * MAX_HISTORICAL_IDENTITIES);
+    const retryStore = cooldown(cycle);
+    const cooling = await retryStore.read(pending);
+    const eligible = pending.filter(id => !cooling.has(id));
+    const selectedHistoricalIds = eligible.slice(0, MAX_HISTORICAL_IDENTITIES);
     let historicalLookupFailed = false;
     let historicalLookupAttempted = false;
     let historicalBudgetExhausted = false;
@@ -402,6 +401,7 @@ exports.handler = async event => {
           historicalLookupFailed = selectedHistoricalIds.some(id =>
             historicalResolved.get(id)?.cycleClassificationVerified !== true);
         } catch { historicalLookupFailed = true; }
+        await retryStore.write(selectedHistoricalIds.filter(id => historicalResolved.get(id)?.cycleClassificationVerified !== true));
       } else { historicalBudgetExhausted = true; }
     }
     historicalCache = historyStore.stats();
@@ -686,6 +686,8 @@ exports.handler = async event => {
       status: 'ledger_controls_matched',
 
       coverage,
+      transactionCache,
+      reconciliationRetrievedAt: data.retrievedAt,
       financialControl,
 
       ledger: {
@@ -824,11 +826,12 @@ exports.handler = async event => {
         historical: {
 
           priority:
-            'absolute_contribution_amount_rotating_windows',
+            'absolute_contribution_amount_with_retry_cooldown',
           cachedClassifications: cachedHistoricalCount,
           candidateCount: historicalCandidates.length,
           pendingBeforeLookup: pending.length,
-          windowIndex, windowCount,
+          cooldownEnabled: retryStore.enabled,
+          coolingDownCount: cooling.size,
           newLookupCache: historicalNewCache,
 
           maxIdentities:
