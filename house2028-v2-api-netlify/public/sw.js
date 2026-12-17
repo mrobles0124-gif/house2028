@@ -1,4 +1,4 @@
-const CACHE = 'house2028-v3-static-8';
+const CACHE = 'house2028-v3-static-9';
 
 const ASSETS = [
   '/',
