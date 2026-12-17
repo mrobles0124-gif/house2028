@@ -293,3 +293,22 @@
 
 /* M17 funding dashboard */
 .funding-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px;margin:12px 0}.funding-kpi{padding:12px;background:#f4f7fb;border:1px solid #e2e8f0;border-radius:10px;min-width:0}.funding-kpi .funding-value{margin:0;font-size:clamp(1.05rem,3vw,1.45rem)}.funding-panel .funding-label select{display:block;width:100%;padding:10px;border:1px solid #cbd8e6;border-radius:8px;background:white;color:#15253b;margin-top:6px}.funding-panel .micro{font-size:12px;color:#52657b;line-height:1.6}.funding-card h4{margin:8px 0}.funding-card .view-profile{margin-top:10px}.funding-card a{overflow-wrap:anywhere}.funding-card summary{padding:6px 0}
+/* M17.1: only the profile content scrolls. */
+.profile-dialog { overflow: hidden; max-height: 92vh; max-height: min(92dvh, calc(100dvh - 24px)); }
+.profile-dialog-inner { display: flex; flex-direction: column; max-height: calc(92vh - 2px); max-height: min(calc(92dvh - 2px), calc(100dvh - 26px)); min-height: 0; overflow: hidden; padding: 0; }
+.profile-dialog-header { flex: 0 0 auto; padding: 24px 30px 0; }
+.profile-dialog-header > div { min-width: 0; overflow-wrap: anywhere; }
+.profile-tabs { flex: 0 0 auto; margin: 12px 0 0; padding: 0 30px; }
+#profileContent { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 30px 30px; }
+@media (max-width:650px) {
+ .profile-dialog-header { padding: 16px 16px 0; }
+ .profile-tabs { padding: 0 8px; gap: 0; }
+ .profile-tabs button { flex: 1 1 0; white-space: normal; min-width: 0; padding: 10px 5px; }
+ #profileContent { padding: 16px; }
+}
+@media (max-height:480px) {
+ .profile-dialog-header { padding-top: 8px; }
+ .profile-dialog-header h2 { font-size: 20px; margin: 4px 0; }
+ .profile-dialog-header .meta { margin: 4px 0; }
+ .profile-tabs { margin-top: 4px; }
+}

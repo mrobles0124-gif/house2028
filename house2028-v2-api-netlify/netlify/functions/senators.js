@@ -19,7 +19,7 @@ const json = (body, status = 200, extra = {}) =>
     }
   });
 
-export default async (request) => {
+async function handle(request) {
   if (request.method !== 'GET') {
     return json(
       { error: 'Method not allowed.' },
@@ -87,9 +87,8 @@ export default async (request) => {
         ? member.terms.item
         : [];
 
-      return terms.some(term =>
-        String(term.chamber || '').toLowerCase() === 'senate'
-      );
+      const latest = terms.reduce((best, term) => !best || Number(term.startYear || 0) >= Number(best.startYear || 0) ? term : best, null);
+      return String(latest?.chamber || '').toLowerCase() === 'senate' && member.currentMember !== false;
     }).map(member => ({
       bioguideId: String(member.bioguideId || ''),
       name: String(
@@ -129,4 +128,14 @@ export default async (request) => {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// CommonJS Lambda adapter for this project's package type.
+exports.handler = async event => {
+  const url = new URL('https://localhost/.netlify/functions/senators');
+  for (const [key, value] of Object.entries(event.queryStringParameters || {})) {
+    if (value != null) url.searchParams.set(key, value);
+  }
+  const response = await handle(new Request(url, { method: event.httpMethod || 'GET' }));
+  return { statusCode: response.status, headers: Object.fromEntries(response.headers), body: await response.text() };
 };

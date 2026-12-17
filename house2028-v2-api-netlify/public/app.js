@@ -34,6 +34,26 @@ Object.entries(STATES)
 
 $('state').value = 'CA';
 
+// Historical FEC searches are independent of current officeholders.
+const electionPicker = $('electionYear');
+const currentYear = new Date().getUTCFullYear();
+const nextCycle = currentYear + currentYear % 2 + 2;
+const selectedCycle = electionPicker.value;
+electionPicker.replaceChildren();
+for (let year = nextCycle; year >= 1980; year -= 2) {
+  const option = document.createElement('option');
+  option.value = String(year);
+  option.textContent = String(year);
+  electionPicker.append(option);
+}
+electionPicker.value = selectedCycle;
+if (!electionPicker.value) electionPicker.value = String(nextCycle);
+const historyHint = document.createElement('p');
+historyHint.className = 'hint';
+historyHint.textContent = 'Election year filters FEC candidate records only. Officeholders are current; historical district boundaries and candidate records may differ.';
+electionPicker.after(historyHint);
+
+
 let mode = 'live';
 let demoData = null;
 
@@ -168,6 +188,7 @@ function selectProfileTab(tab) {
 
   const content = $('profileContent');
   content.replaceChildren();
+  content.scrollTop = 0;
   content.setAttribute('aria-labelledby', tabs[tab].id);
 
 if (tab === 'votes') {
@@ -859,7 +880,7 @@ const senateError =
     ? senateResult.reason.message
     : null;
       $('sourceBadge').textContent =
-        candidateError ? 'PARTIAL DATA' : 'GOVERNMENT DATA';
+        (candidateError || senateError || (senateData && !Array.isArray(senateData.senators))) ? 'PARTIAL DATA' : 'GOVERNMENT DATA';
 
       $('status').textContent =
         `${memberData.members.length} current member(s) · ` +

@@ -43,8 +43,8 @@ export default async (request) => {
     !/^(?:0|[1-9][0-9]?)$/.test(districtText) ||
     district > 99 ||
     !/^\d{4}$/.test(yearText) ||
-    year < 2026 ||
-    year > 2100 ||
+    year < 1980 ||
+    year > new Date().getUTCFullYear() + new Date().getUTCFullYear() % 2 + 2 ||
     year % 2 !== 0
   ) {
     return json({
